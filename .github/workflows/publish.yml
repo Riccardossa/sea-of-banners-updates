@@ -2,7 +2,7 @@ name: Build and publish Sea of Banners
 on:
   push:
     branches: [main]
-    paths: [publish.json]
+    paths: [publish.json, .github/workflows/publish.yml]
   workflow_dispatch:
 permissions:
   contents: write
@@ -62,7 +62,21 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.1"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
+          mkdir -p "$ANDROID_HOME"
+          sdkmanager_path="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager_path" ] && [ -d "$ANDROID_HOME/cmdline-tools" ]; then
+            sdkmanager_path="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          if [ -z "$sdkmanager_path" ]; then
+            curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+            unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/sob"
+            sdkmanager_path="$ANDROID_HOME/cmdline-tools/sob/bin/sdkmanager"
+          fi
+          (set +o pipefail; yes | "$sdkmanager_path" --sdk_root="$ANDROID_HOME" --licenses)
+          "$sdkmanager_path" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "build-tools;35.0.1"
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
