@@ -1,0 +1,129 @@
+name: Build and publish Sea of Banners
+on:
+  push:
+    branches: [main]
+    paths: [publish.json]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sea-of-banners-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Read publication request
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,re,os
+          d=json.load(open('publish.json'))
+          v=d['version']; sha=d['source_sha']
+          if not re.fullmatch(r'(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})',v): raise SystemExit('Invalid version')
+          a,b,c=map(int,v.split('.'))
+          if a*1000000+b*1000+c<=2005: raise SystemExit('Version must exceed 0.2.5')
+          if not re.fullmatch(r'[0-9a-f]{40}',sha): raise SystemExit('Invalid commit')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'version={v}\nsha={sha}\n')
+          PY
+          if gh release view "v$(jq -r .version publish.json)" >/dev/null 2>&1; then
+            echo "Release already exists; choose a new version."
+            exit 1
+          fi
+      - name: Retrieve private project
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Riccardossa/sea-of-banners-source
+          ref: ${{ steps.request.outputs.sha }}
+          ssh-key: ${{ secrets.SOB_SOURCE_READ_KEY }}
+          persist-credentials: false
+          path: source
+      - name: Install matching Godot and templates
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version | grep -E '^4\.7\.2\.stable\.'
+          curl --fail --location --retry 3 "$base/Godot_v4.7.2-stable_export_templates.tpz" -o /tmp/templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -q /tmp/templates.tpz 'templates/android*' -d /tmp/sob-templates
+          cp /tmp/sob-templates/templates/android* "$HOME/.local/share/godot/export_templates/4.7.2.stable/"
+      - name: Configure Android SDK
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.1"
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          EOF
+      - name: Build game pack
+        env:
+          VERSION: ${{ steps.request.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sob-stage" "$RUNNER_TEMP/sob-output"
+          cp -a source/Progetto/. "$RUNNER_TEMP/sob-stage/"
+          rm -rf "$RUNNER_TEMP/sob-stage/bootstrap" "$RUNNER_TEMP/sob-stage/.godot"
+          python - <<'PY'
+          import os,pathlib,re
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'sob-stage'/'project.godot'
+          t=p.read_text()
+          t=t.replace('run/main_scene="res://bootstrap/Launcher.tscn"','run/main_scene="res://Main.tscn"')
+          assert 'run/main_scene="res://Main.tscn"' in t
+          t=re.sub(r'(?m)^config/version=.*$',f'config/version="{os.environ["VERSION"]}"',t)
+          if 'textures/vram_compression/import_etc2_astc=' in t:
+              t=re.sub(r'(?m)^textures/vram_compression/import_etc2_astc=.*$','textures/vram_compression/import_etc2_astc=true',t)
+          else:
+              t=t.replace('[rendering]','[rendering]\ntextures/vram_compression/import_etc2_astc=true')
+          p.write_text(t)
+          PY
+          godot --headless --path "$RUNNER_TEMP/sob-stage" --editor --import
+          godot --headless --path "$RUNNER_TEMP/sob-stage" --script res://game.gd --check-only
+          godot --headless --path "$RUNNER_TEMP/sob-stage" --export-pack Android "$RUNNER_TEMP/sob-output/game.pck"
+          test "$(head -c 4 "$RUNNER_TEMP/sob-output/game.pck")" = GDPC
+      - name: Sign original launcher format
+        env:
+          VERSION: ${{ steps.request.outputs.version }}
+          SIGNING_KEY: ${{ secrets.SOB_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          test -n "$SIGNING_KEY"
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          python - "$key" <<'PY'
+          import base64,hashlib,json,os,pathlib,subprocess,sys
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'sob-output'
+          pack=root/'game.pck'
+          size=pack.stat().st_size
+          assert 0<size<=200*1024*1024
+          v=os.environ['VERSION']; a,b,c=map(int,v.split('.'))
+          with pack.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+          body=dict(format=1,repo=os.environ['GITHUB_REPOSITORY'],engine='4.7.2',platform='Android',version=v,build=a*1000000+b*1000+c,size=size,sha256=digest)
+          payload=json.dumps(body,sort_keys=True,separators=(',',':')).encode()
+          sig=subprocess.run(['openssl','dgst','-sha256','-sign',sys.argv[1]],input=payload,capture_output=True,check=True).stdout
+          (root/'update.json').write_text(json.dumps(dict(payload=base64.b64encode(payload).decode(),signature=base64.b64encode(sig).decode()),separators=(',',':')))
+          PY
+      - name: Publish signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.request.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "$RUNNER_TEMP/sob-output/game.pck" "$RUNNER_TEMP/sob-output/update.json" --repo "$GITHUB_REPOSITORY" --title "Sea of Banners $VERSION" --notes "Signed Android game update $VERSION" --latest --draft
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
