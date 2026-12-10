@@ -122,6 +122,9 @@ jobs:
                       (assets/name).write_bytes(data)
               archive.unlink()
           PY
+          if [ -f source/tools/repair_frigate_normals.py ]; then
+            python source/tools/repair_frigate_normals.py "$RUNNER_TEMP/sob-stage/assets/Fregata_Livello_3_Maestosa.glb"
+          fi
           godot --headless --path "$RUNNER_TEMP/sob-stage" --editor --import
           godot --headless --path "$RUNNER_TEMP/sob-stage" --script res://game.gd --check-only
           godot --headless --path "$RUNNER_TEMP/sob-stage" --export-pack Android "$RUNNER_TEMP/sob-output/game.pck"
