@@ -121,6 +121,15 @@ jobs:
                       assert magic==b'glTF' and version==2 and length==len(data)
                       (assets/name).write_bytes(data)
               archive.unlink()
+          # Reconstruct the byte-identical imperial GLB from the lossless transfer.
+          import zlib, hashlib
+          packed=assets/'Sea_of_Banners_Mercantile_Imperiale_V3.glb.zlib'
+          if packed.exists():
+              data=zlib.decompress(packed.read_bytes())
+              assert len(data)==3730236
+              assert hashlib.sha256(data).hexdigest()=='d070dd1829ad87c29f7805a08c30ee6fa34e8cb0bda349f1aff2efa70cf73ab6'
+              (assets/'Sea_of_Banners_Mercantile_Imperiale_V3.glb').write_bytes(data)
+              packed.unlink()
           PY
           if [ -f source/tools/repair_frigate_normals.py ]; then
             python source/tools/repair_frigate_normals.py "$RUNNER_TEMP/sob-stage/assets/Fregata_Livello_3_Maestosa.glb"
