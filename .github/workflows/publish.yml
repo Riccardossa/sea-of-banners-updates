@@ -130,6 +130,12 @@ jobs:
               assert hashlib.sha256(data).hexdigest()=='d070dd1829ad87c29f7805a08c30ee6fa34e8cb0bda349f1aff2efa70cf73ab6'
               (assets/'Sea_of_Banners_Mercantile_Imperiale_V3.glb').write_bytes(data)
               packed.unlink()
+          port=assets/'Sea_of_Banners_Porto_Imperiale_V5.glb.zlib'
+          data=zlib.decompress(port.read_bytes())
+          assert len(data)==4465996
+          assert hashlib.sha256(data).hexdigest()=='122a984ec522c0c7fe99d42b8f6886a492383c4bf9174febc226386edd3e27a4'
+          (assets/'Sea_of_Banners_Porto_Imperiale_V5.glb').write_bytes(data)
+          port.unlink()
           PY
           if [ -f source/tools/repair_frigate_normals.py ]; then
             python source/tools/repair_frigate_normals.py "$RUNNER_TEMP/sob-stage/assets/Fregata_Livello_3_Maestosa.glb"
