@@ -137,6 +137,7 @@ jobs:
           if [ -f source/tools/prepare_fortress.py ]; then
             python source/tools/prepare_fortress.py "$RUNNER_TEMP/sob-stage/assets/Sea_of_Banners_Fortezza_Imperiale.glb"
           fi
+          python source/tools/prepare_merchants.py "$RUNNER_TEMP/sob-stage/assets/Sea_of_Banners_Mercantile_Costiero.glb" "$RUNNER_TEMP/sob-stage/assets/Sea_of_Banners_Mercantile_Imperiale_V3.glb"
           godot --headless --path "$RUNNER_TEMP/sob-stage" --editor --import
           godot --headless --path "$RUNNER_TEMP/sob-stage" --script res://game.gd --check-only
           godot --headless --path "$RUNNER_TEMP/sob-stage" --export-pack Android "$RUNNER_TEMP/sob-output/game.pck"
